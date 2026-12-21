@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Daily Listening</title>
+<style>
+*{box-sizing:border-box}
+body{--bg:#f2f5f7;--card:#fff;--ink:#162d42;--sub:#526579;--line:#dbe4e9;--accent:#006e66;--tint:#e2f4ee;margin:0;color:var(--ink);background:var(--bg);font:16px/1.5 "Hiragino Sans",Meiryo,Arial,sans-serif;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+body.dark{--bg:#0e1824;--ink:#edf4fb;--card:#192838;--sub:#b8cad8;--line:#34485a;--accent:#74e1c7;--tint:#1b403f;color-scheme:dark}
+header{position:sticky;top:0;z-index:4;background:var(--card);border-bottom:1px solid var(--line);box-shadow:0 3px 15px #1232}
+nav,.row,.track{display:flex;align-items:center;gap:5px;justify-content:space-between}
+.wrap,main{max-width:670px;margin:auto;padding:5px 12px}
+main{font-size:var(--size,17px);padding-bottom:70px}
+button,select,summary,label{cursor:pointer;touch-action:manipulation}
+button,select{color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;font:600 14px inherit;min-height:40px;padding:0 8px}
+nav button{min-height:34px;border:0;padding:0 13px}
+small,.sub,.track{color:var(--sub);font-size:13px}
+b,strong,summary{color:var(--accent)}
+.primary,button[aria-pressed=true]{background:var(--accent);color:var(--card);border-color:transparent}
+button:disabled{opacity:.5}
+.track{font-variant-numeric:tabular-nums;min-height:31px}
+input{accent-color:var(--accent)}
+#seek{flex:1;min-width:30px;width:100%;height:25px}
+.row{gap:6px}
+.row button{flex:1;min-height:45px;padding:0 2px}
+#play{flex:1.6}
+article,details,.tile{display:block;width:100%;text-align:left;padding:13px;margin:11px 0;border-radius:15px;background:var(--card);border:1px solid var(--line);scroll-margin-top:155px}
+label{display:flex;gap:7px;align-items:baseline;padding:9px 6px;border-radius:8px;margin-top:3px}
+label:has(:checked){background:var(--tint)}
+label input{flex:none;margin:0}
+h1{font-size:1.2em;margin:14px 0 4px}
+h2{font-size:1em;margin:0 0 6px}
+summary{font-weight:700}
+p{margin:6px 0 10px}
+section{padding:10px 0;border-bottom:1px solid var(--line)}
+.wide{width:100%;font-size:16px;min-height:47px}
+.mini{min-height:32px;padding:0 10px;font-size:13px;margin-left:8px}
+.tag{font-weight:700;font-size:12px;letter-spacing:1px;color:var(--accent);margin-right:auto}
+.rstatus,#notice{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0}
+[hidden]{display:none!important}
+details .row{margin:7px 0 10px}
+details .row button{font-size:14px;min-height:46px;flex:1}
+details section strong[lang=en]{display:block;margin:8px 0}
+@media(max-width:370px){.wrap{padding:4px 6px}.row{gap:3px}button,select{padding:0 5px;font-size:13px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav>
+      <span id="badge" class="tag">LISTEN</span>
+      <button id="font" type="button">文字</button>
+      <button id="theme" type="button">夜間</button>
+    </nav>
+    <div id="panel" hidden>
+      <div class="track">
+        <span id="elapsed">0:00</span>
+        <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="再生位置">
+        <span id="duration">0:00</span>
+      </div>
+      <div class="row">
+        <button id="first" type="button">先頭</button>
+        <button id="back" type="button">−5秒</button>
+        <button class="primary" id="play" type="button">再生</button>
+        <button id="next" type="button">+5秒</button>
+        <button id="loop" type="button" aria-pressed="false">反復</button>
+      </div>
+    </div>
+  </div>
+</header>
+<audio id="sound" playsinline preload="none"></audio>
+<main>
+  <div id="notice" role="status"></div>
+  <div id="page">教材を準備中…</div>
+</main>
+<script>
+'use strict';
+// Step 1で発行した閲覧専用GASの /exec URL をここへ設定（秘密鍵やフォルダIDは一切置かない）
+const API_URL = 'https://script.google.com/macros/s/AKfycbzewrtpWlYS-WkxlTez6xWp7ww7gnfSU0NAK9Hhxwh-ngl-h1KDex1T_U-n0mIL9knV/exec';
+
+const $ = id => document.getElementById(id);
+const mainAudio = $('sound');
+const pageEl = $('page');
+const noticeEl = $('notice');
+const cache = new Map();
+const blobUrls = new Map();
+const states = new Map();
+const controllers = [];
+let currentToken = '';
+let sizeIdx = 1;
+
+function node(parent, tag, content, cls) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (content != null) el.textContent = content;
+  parent.append(el);
+  return el;
+}
+
+function btn(parent, label, fn, cls) {
+  const b = node(parent, 'button', label, cls);
+  b.type = 'button';
+  b.onclick = fn;
+  return b;
+}
+
+function applyPrefs() {
+  document.body.classList.toggle('dark', dark);
+  $('theme').textContent = dark ? '昼間' : '夜間';
+  const px = [15, 17, 19, 21][sizeIdx];
+  document.body.style.setProperty('--size', px + 'px');
+  $('font').textContent = '文字 ' + px;
+  try { localStorage.setItem('listen15', JSON.stringify({ dark, size: sizeIdx })); } catch (e) {}
+}
+
+let dark = matchMedia('(prefers-color-scheme: dark)').matches;
+try {
+  const v = JSON.parse(localStorage.getItem('listen15'));
+  if (v) {
+    if (typeof v.size === 'number' && v.size >= 0 && v.size <= 3) sizeIdx = v.size;
+    if (typeof v.dark === 'boolean') dark = v.dark;
+  }
+} catch (e) {}
+applyPrefs();
+$('theme').onclick = () => { dark = !dark; applyPrefs(); };
+$('font').onclick = () => { sizeIdx = (sizeIdx + 1) % 4; applyPrefs(); };
+
+function fmtTime(t) {
+  if (!Number.isFinite(t) || t < 0) return '0:00';
+  return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+}
+
+function stopOthers(exceptEl) {
+  for (const c of controllers) {
+    if (c.el !== exceptEl && !c.el.paused) c.el.pause();
+  }
+}
+
+function parseParams() {
+  const rawHash = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  const hp = new URLSearchParams(rawHash);
+  const qp = new URLSearchParams(location.search);
+  const lesson = (hp.get('lesson') || qp.get('lesson') || '').trim();
+  const token = (hp.get('t') || '').trim();
+  return { lesson, token };
+}
+
+function mapError(code) {
+  if (code === 'unauthorized') return 'リンクの有効期限切れ、または認証エラーです。最新の配信メールから開き直してください。';
+  if (code === 'not_found') return '対象の教材データが見つかりませんでした。';
+  if (code === 'audio_unavailable') return '音声の保存期間が終了しているか、取得できませんでした。';
+  return 'データの取得に失敗しました（' + code + '）。';
+}
+
+async function apiPost(payload, timeoutMs) {
+  if (!API_URL || API_URL.includes('REPLACE_WITH_VIEWER_DEPLOY_ID')) {
+    throw { code: 'config_missing', message: 'API_URL が未設定です。index.html の先頭を確認してください。', noRetry: true };
+  }
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        mode: 'cors',
+        credentials: 'omit',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: ac.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) throw { code: 'http_' + res.status, message: '通信エラー（HTTP ' + res.status + '）' };
+      const data = await res.json();
+      if (!data || !data.ok) {
+        const errCode = (data && data.error) || 'unknown';
+        throw {
+          code: errCode,
+          message: mapError(errCode),
+          noRetry: errCode === 'unauthorized' || errCode === 'not_found' || errCode === 'audio_unavailable'
+        };
+      }
+      return data;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (err && err.noRetry) throw err;
+      if (attempt === 1) {
+        await new Promise(r => setTimeout(r, 1200));
+        continue;
+      }
+    }
+  }
+  if (lastErr && lastErr.name === 'AbortError') {
+    throw { code: 'timeout', message: '読み込みがタイムアウトしました。通信環境を確認して再試行してください。' };
+  }
+  throw lastErr && lastErr.message
+    ? lastErr
+    : { code: 'network', message: '通信エラーが発生しました（CORSまたはネットワーク遮断の可能性があります）。' };
+}
+
+function base64ToBlobUrl(b64, mime) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: mime || 'audio/wav' }));
+}
+
+function clearAudioCache(key) {
+  cache.delete(key);
+  if (blobUrls.has(key)) {
+    try { URL.revokeObjectURL(blobUrls.get(key)); } catch (e) {}
+    blobUrls.delete(key);
+  }
+}
+
+function fetchAudioUrl(lessonId, kind) {
+  const key = lessonId + ':' + kind;
+  if (!cache.has(key)) {
+    const p = apiPost({ lesson: lessonId, kind: kind, token: currentToken }, 30000)
+      .then(data => {
+        const url = base64ToBlobUrl(data.base64, data.mimeType || 'audio/wav');
+        blobUrls.set(key, url);
+        return url;
+      })
+      .catch(err => {
+        cache.delete(key);
+        throw err;
+      });
+    cache.set(key, p);
+  }
+  return cache.get(key);
+}
+
+// iPhone Safari対応の共通音声コントローラ（loadedmetadata待ち廃止・独自ループ・2回目再生＆失敗復旧）
+function createAudioController(opts) {
+  const el = opts.el;
+  const playBtn = opts.playBtn;
+  const loopBtn = opts.loopBtn;
+  const statusEl = opts.statusEl;
+  const key = opts.lessonId + ':' + opts.kind;
+
+  let loaded = false;
+  let loadPromise = null;
+  let loopOn = false;
+
+  const ctrl = { el, load: ensureLoaded };
+  controllers.push(ctrl);
+
+  function setStatus(msg, showReload) {
+    if (!statusEl) return;
+    statusEl.replaceChildren();
+    if (msg) node(statusEl, 'span', msg, 'sub');
+    if (showReload) btn(statusEl, '音声を再読込', () => reloadAndReset(), 'mini');
+  }
+
+  function updateLoopUi() {
+    loopBtn.setAttribute('aria-pressed', String(loopOn));
+    loopBtn.textContent = loopOn ? opts.loopLabelOn : opts.loopLabelOff;
+  }
+
+  function updatePlayUi() {
+    if (loadPromise) {
+      playBtn.textContent = '読込中…';
+      return;
+    }
+    playBtn.textContent = el.paused ? '再生' : '一時停止';
+  }
+
+  function ensureLoaded() {
+    if (loaded && el.getAttribute('src')) return Promise.resolve(true);
+    if (loadPromise) return loadPromise;
+
+    playBtn.disabled = false;
+    setStatus(opts.loadingText || '音声を読み込み中…', false);
+    const t0 = performance.now();
+
+    loadPromise = fetchAudioUrl(opts.lessonId, opts.kind)
+      .then(url => {
+        el.src = url;
+        loaded = true;
+        loadPromise = null;
+        playBtn.disabled = false;
+        updatePlayUi();
+        const sec = ((performance.now() - t0) / 1000).toFixed(1);
+        setStatus(opts.showLoadTime ? ('読込完了（' + sec + '秒）') : '', false);
+        return true;
+      })
+      .catch(err => {
+        loaded = false;
+        loadPromise = null;
+        playBtn.disabled = false;
+        playBtn.textContent = '再読込';
+        setStatus((err && err.message) || '音声の読み込みに失敗しました。', true);
+        return false;
+      });
+    updatePlayUi();
+    return loadPromise;
+  }
+
+  function reloadAndReset() {
+    el.pause();
+    el.removeAttribute('src');
+    loaded = false;
+    loadPromise = null;
+    clearAudioCache(key);
+    ensureLoaded().then(ok => {
+      if (ok) setStatus('再読み込みしました。「再生」を押してください。', false);
+    });
+  }
+
+  function safePlay(isLoopRestart) {
+    stopOthers(el);
+    if (isLoopRestart || el.ended || (Number.isFinite(el.duration) && el.duration > 0 && el.currentTime >= el.duration - 0.15)) {
+      try { el.currentTime = 0; } catch (e) {}
+    }
+    const p = el.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        setStatus('', false);
+        updatePlayUi();
+      }).catch(err => {
+        updatePlayUi();
+        if (isLoopRestart) {
+          setStatus('iOSの制限で自動ループが止まりました。「再生」を押すと続行します。', false);
+        } else if (err && err.name === 'NotAllowedError') {
+          setStatus('音声の準備ができました。もう一度「再生」を押してください。', false);
+        } else {
+          setStatus('再生できませんでした。もう一度押すか再読込をお試しください。', true);
+        }
+      });
+    }
+  }
+
+  playBtn.onclick = () => {
+    if (playBtn.textContent === '再読込') {
+      reloadAndReset();
+      return;
+    }
+    if (!loaded || !el.getAttribute('src')) {
+      ensureLoaded().then(ok => { if (ok) safePlay(false); });
+      return;
+    }
+    if (!el.paused) {
+      el.pause();
+      updatePlayUi();
+      return;
+    }
+    // 読込済みならユーザー操作内で同期的にplay()を呼ぶ
+    safePlay(false);
+  };
+
+  loopBtn.onclick = () => {
+    loopOn = !loopOn;
+    el.loop = false;
+    updateLoopUi();
+  };
+
+  el.onplay = () => { stopOthers(el); updatePlayUi(); };
+  el.onpause = () => { updatePlayUi(); };
+  el.onended = () => {
+    if (loopOn) {
+      safePlay(true);
+    } else {
+      try { el.currentTime = 0; } catch (e) {}
+      updatePlayUi();
+      if (opts.onProgress) opts.onProgress();
+    }
+  };
+  el.onerror = () => {
+    if (el.getAttribute('src')) {
+      loaded = false;
+      playBtn.textContent = '再読込';
+      setStatus('音声データの再生エラーが発生しました。', true);
+    }
+  };
+  if (opts.onProgress) {
+    el.ontimeupdate = opts.onProgress;
+    el.onloadedmetadata = opts.onProgress;
+  }
+
+  updateLoopUi();
+  return ctrl;
+}
+
+function getState(id) {
+  if (!states.has(id)) {
+    let done = false;
+    try { done = localStorage.getItem('done_' + id) === '1'; } catch (e) {}
+    states.set(id, { done, answers: [] });
+  }
+  return states.get(id);
+}
+
+function updateMainProgress() {
+  const end = Number.isFinite(mainAudio.duration) ? mainAudio.duration : 0;
+  $('elapsed').textContent = fmtTime(mainAudio.currentTime);
+  $('duration').textContent = fmtTime(end);
+  $('seek').max = end || 1;
+  $('seek').value = Number.isFinite(mainAudio.currentTime) ? mainAudio.currentTime : 0;
+}
+
+function jumpMain(t) {
+  if (Number.isFinite(mainAudio.duration) && mainAudio.duration > 0) {
+    mainAudio.currentTime = Math.min(mainAudio.duration, Math.max(0, t));
+    updateMainProgress();
+  }
+}
+
+$('seek').oninput = e => jumpMain(+e.target.value);
+$('first').onclick = () => jumpMain(0);
+$('back').onclick = () => jumpMain(mainAudio.currentTime - 5);
+$('next').onclick = () => jumpMain(mainAudio.currentTime + 5);
+
+function renderLesson(d) {
+  controllers.length = 0;
+  mainAudio.pause();
+  mainAudio.removeAttribute('src');
+  updateMainProgress();
+  noticeEl.replaceChildren();
+  pageEl.replaceChildren();
+  window.scrollTo(0, 0);
+
+  const m = d.meta || {};
+  const s = getState(d.material_id);
+  $('badge').textContent = (m.measured_wpm || '—') + ' WPM';
+  $('panel').hidden = Boolean(d.expired);
+
+  if (d.expired) {
+    node(noticeEl, 'p', '音声の保存期間が終了しました（スクリプトと解説は閲覧できます）。', 'sub');
+  } else {
+    const mainCtrl = createAudioController({
+      el: mainAudio,
+      playBtn: $('play'),
+      loopBtn: $('loop'),
+      statusEl: noticeEl,
+      lessonId: d.material_id,
+      kind: 'main',
+      loopLabelOff: '反復',
+      loopLabelOn: '反復中',
+      loadingText: '本編音声を読み込み中…',
+      showLoadTime: true,
+      onProgress: updateMainProgress
+    });
+    mainCtrl.load();
+  }
+
+  if (m.slot) node(pageEl, 'div', m.slot + '便 ・ ' + (m.difficulty || ''), 'tag');
+  node(pageEl, 'h1', m.subject_scene || d.material_id);
+  if (m.intro) node(pageEl, 'p', m.intro, 'sub');
+  node(pageEl, 'div', [m.speakers_summary, m.level, m.duration_sec ? (m.duration_sec + '秒') : ''].filter(Boolean).join(' ・ '), 'sub');
+  node(pageEl, 'p', (m.is_fictional_news ? '架空のニュースです。' : '') + 'まずは音声だけで聴き、3問に答えてください。', 'sub');
+
+  const items = (d.questions || []).map((q, i) => {
+    const box = node(pageEl, 'article');
+    node(box, 'div', q.id + '  /  ' + q.skill_focus, 'tag');
+    node(box, 'h2', q.prompt_en);
+    (q.choices || []).forEach(c => {
+      const l = node(box, 'label');
+      const r = node(l, 'input');
+      r.type = 'radio';
+      r.name = 'q' + i;
+      r.value = c.letter;
+      r.checked = s.answers[i] === c.letter;
+      r.disabled = !!s.graded;
+      r.onchange = () => { s.answers[i] = r.value; };
+      node(l, 'span', c.letter + '. ' + c.text);
+    });
+    return node(box, 'b');
+  });
+
+  const score = node(pageEl, 'p');
+  score.setAttribute('role', 'status');
+  const grade = btn(pageEl, '3問を採点', () => {
+    if ((d.questions || []).some((q, i) => !s.answers[i])) {
+      score.textContent = '未回答の問題があります。聞き取れなければ E を選んでください。';
+      return;
+    }
+    s.graded = true;
+    let n = 0;
+    (d.questions || []).forEach((q, i) => {
+      const ok = q.correct_letter === s.answers[i];
+      if (ok) n++;
+      items[i].textContent = ok ? '正解' : ('正解は ' + q.correct_letter);
+    });
+    pageEl.querySelectorAll('input[type=radio]').forEach(r => { r.disabled = true; });
+    score.textContent = n + ' / ' + d.questions.length + ' 問正解';
+    grade.hidden = true;
+    ex.hidden = false;
+    again.hidden = false;
+  }, 'wide primary');
+
+  function fold(title) {
+    const el = node(pageEl, 'details');
+    node(el, 'summary', title);
+    return el;
+  }
+
+  const en = fold('英文スクリプト');
+  const ja = fold('和訳');
+  const both = fold('英文と和訳を交互に読む');
+  const highlights = d.highlight_terms || [];
+
+  (d.utterances || []).forEach(u => {
+    const sp = (d.speakers || []).find(x => x.id === u.speaker_id);
+    for (const el of [en, ja, both]) {
+      const line = node(el, 'section');
+      if (sp) node(line, 'b', sp.name, 'tag');
+      if (el !== ja) {
+        const t = node(line, 'p');
+        t.lang = 'en';
+        let rem = u.en || '';
+        while (rem) {
+          const terms = highlights
+            .map(v => [rem.toLowerCase().indexOf(String(v).toLowerCase()), String(v).length])
+            .filter(x => x[0] >= 0 && x[1] > 0)
+            .sort((x, y) => x[0] - y[0]);
+          if (!terms.length) { t.append(rem); break; }
+          const [idx, len] = terms[0];
+          t.append(rem.slice(0, idx));
+          node(t, 'strong', rem.slice(idx, idx + len));
+          rem = rem.slice(idx + len);
+        }
+      }
+      if (el !== en) node(line, 'p', u.ja || '');
+    }
+  });
+
+  const words = fold('重要表現と例文');
+  const tips = fold('Listening Tips');
+  (d.key_expressions || []).forEach(w => {
+    const t = node(words, 'section');
+    node(t, 'strong', w.term + ' ・ ' + w.pos);
+    [w.meaning_ja, w.nuance_ja, w.example_en, w.example_ja].forEach(v => node(t, 'p', v));
+  });
+  (d.listening_tips || []).forEach(w => {
+    const t = node(tips, 'section');
+    node(t, 'strong', w.title);
+    node(t, 'p', w.body_ja);
+  });
+
+  const ex = fold('正解と解説');
+  ex.hidden = true;
+  (d.questions || []).forEach(q => {
+    const t = node(ex, 'section');
+    node(t, 'strong', q.id + ' 正解 ' + q.correct_letter);
+    [q.evidence_en, q.evidence_ja, q.correct_reason_ja].forEach(v => node(t, 'p', v));
+    (q.choices || []).filter(c => c.explanation_ja).forEach(c => node(t, 'p', c.letter + ' ' + c.explanation_ja));
+    node(t, 'p', q.catch_tip_ja);
+  });
+
+  const again = btn(pageEl, 'もう一度解く', () => {
+    s.answers = [];
+    s.graded = false;
+    renderLesson(d);
+  }, 'wide');
+  again.hidden = true;
+
+  if (d.repeat && d.repeat.length === 2) {
+    const section = fold('⑦ 仕上げのリピーティング（2文）');
+    const repeatCtrls = [];
+
+    function makeRepeatBox(box, kind, label) {
+      const bar = node(box, 'div', null, 'row');
+      const r = node(box, 'audio');
+      r.setAttribute('playsinline', '');
+      r.preload = 'none';
+      const status = node(box, 'div', null, 'rstatus');
+      const play = btn(bar, d.expired ? '期限終了' : '再生', () => {}, 'primary');
+      play.setAttribute('aria-label', label + ' 再生・一時停止');
+      if (d.expired) play.disabled = true;
+      const loop = btn(bar, 'ループ', () => {});
+      const itemsArr = [];
+      const toggle = btn(bar, '英文表示', () => {
+        const on = itemsArr[0].hidden;
+        itemsArr.forEach(t => { t.hidden = !on; });
+        toggle.textContent = on ? '英文を隠す' : '英文表示';
+        toggle.setAttribute('aria-expanded', String(on));
+      });
+      toggle.setAttribute('aria-expanded', 'false');
+
+      if (!d.expired) {
+        repeatCtrls.push(createAudioController({
+          el: r,
+          playBtn: play,
+          loopBtn: loop,
+          statusEl: status,
+          lessonId: d.material_id,
+          kind: kind,
+          loopLabelOff: 'ループ',
+          loopLabelOn: 'ループ中',
+          loadingText: label + 'を読み込み中…',
+          showLoadTime: false
+        }));
+      }
+      return itemsArr;
+    }
+
+    let combined = null;
+    if (!d.splitRepeat) {
+      node(section, 'p', '旧教材 ・ 2文連続再生', 'sub');
+      combined = makeRepeatBox(section, 'practice', '2文');
+    }
+
+    d.repeat.forEach((v, i) => {
+      const box = node(section, 'section');
+      node(box, 'div', 'SENTENCE 0' + (i + 1), 'tag');
+      const itemsArr = combined || makeRepeatBox(box, 'repeat' + (i + 1), '例文' + (i + 1));
+      const t = node(box, 'strong', v.en);
+      t.lang = 'en';
+      t.hidden = true;
+      itemsArr.push(t);
+      node(box, 'p', v.ja);
+    });
+
+    let preloaded = false;
+    section.ontoggle = async () => {
+      if (!section.open) {
+        repeatCtrls.forEach(c => { if (!c.el.paused) c.el.pause(); });
+        return;
+      }
+      if (!preloaded && !d.expired) {
+        preloaded = true;
+        for (const c of repeatCtrls) await c.load();
+      }
+    };
+  }
+
+  const done = btn(pageEl, s.done ? '✓ 学習済み' : '学習完了', () => {
+    stopOthers(null);
+    s.done = true;
+    done.textContent = '✓ 学習済み';
+    try { localStorage.setItem('done_' + d.material_id, '1'); } catch (e) {}
+  }, 'wide primary');
+
+  if (s.graded) grade.click();
+}
+
+async function init() {
+  const { lesson, token } = parseParams();
+  currentToken = token;
+  noticeEl.replaceChildren();
+  pageEl.replaceChildren();
+
+  if (!lesson || !token) {
+    pageEl.textContent = '教材リンクが正しくありません。配信メールのボタンから開いてください。';
+    return;
+  }
+
+  pageEl.textContent = '教材を読み込み中…';
+  try {
+    const res = await apiPost({ lesson: lesson, kind: 'meta', token: token }, 20000);
+    renderLesson(res.lesson);
+  } catch (err) {
+    pageEl.replaceChildren();
+    node(pageEl, 'p', (err && err.message) || '教材の読み込みに失敗しました。');
+    btn(pageEl, '再読み込み', init, 'wide primary');
+  }
+}
+
+init();
+</script>
+</body>
+</html>
