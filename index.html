@@ -7,8 +7,8 @@
 <title>Daily Listening</title>
 <style>
 *{box-sizing:border-box}
-body{--bg:#f2f5f7;--card:#fff;--ink:#162d42;--sub:#526579;--line:#dbe4e9;--accent:#006e66;--tint:#e2f4ee;margin:0;color:var(--ink);background:var(--bg);font:16px/1.5 "Hiragino Sans",Meiryo,Arial,sans-serif;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
-body.dark{--bg:#0e1824;--ink:#edf4fb;--card:#192838;--sub:#b8cad8;--line:#34485a;--accent:#74e1c7;--tint:#1b403f;color-scheme:dark}
+body{--bg:#f2f5f7;--card:#fff;--ink:#162d42;--sub:#526579;--line:#dbe4e9;--accent:#006e66;--btn-bg:#006e66;--btn-ink:#fff;--tint:#e2f4ee;margin:0;color:var(--ink);background:var(--bg);font:16px/1.5 "Hiragino Sans",Meiryo,Arial,sans-serif;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+body.dark{--bg:#0e1824;--ink:#e6eef6;--card:#182534;--sub:#9eb3c6;--line:#2d3f52;--accent:#6db5a6;--btn-bg:#216b5d;--btn-ink:#edf6f4;--tint:#1b3838;color-scheme:dark}
 header{position:sticky;top:0;z-index:4;background:var(--card);border-bottom:1px solid var(--line);box-shadow:0 3px 15px #1232}
 nav,.row,.track{display:flex;align-items:center;gap:5px;justify-content:space-between}
 .wrap,main{max-width:670px;margin:auto;padding:5px 12px}
@@ -18,10 +18,10 @@ button,select{color:inherit;background:var(--bg);border:1px solid var(--line);bo
 nav button{min-height:34px;border:0;padding:0 13px}
 small,.sub,.track{color:var(--sub);font-size:13px}
 b,strong,summary{color:var(--accent)}
-.primary,button[aria-pressed=true]{background:var(--accent);color:var(--card);border-color:transparent}
+.primary,button[aria-pressed=true]{background:var(--btn-bg);color:var(--btn-ink);border-color:transparent}
 button:disabled{opacity:.5}
 .track{font-variant-numeric:tabular-nums;min-height:31px}
-input{accent-color:var(--accent)}
+input{accent-color:var(--btn-bg)}
 #seek{flex:1;min-width:30px;width:100%;height:25px}
 .row{gap:6px}
 .row button{flex:1;min-height:45px;padding:0 2px}
@@ -42,7 +42,7 @@ section{padding:10px 0;border-bottom:1px solid var(--line)}
 [hidden]{display:none!important}
 details .row{margin:7px 0 10px}
 details .row button{font-size:14px;min-height:46px;flex:1}
-details section strong[lang=en]{display:block;margin:8px 0}
+details section strong[lang=en]{display:block;margin:8px 0;color:var(--ink)}
 @media(max-width:370px){.wrap{padding:4px 6px}.row{gap:3px}button,select{padding:0 5px;font-size:13px}}
 </style>
 </head>
@@ -77,7 +77,7 @@ details section strong[lang=en]{display:block;margin:8px 0}
 </main>
 <script>
 'use strict';
-// Step 1で発行した閲覧専用GASの /exec URL をここへ設定（秘密鍵やフォルダIDは一切置かない）
+// ★ ここに Step 1 で発行した閲覧専用GASの /exec URL を入れてください
 const API_URL = 'https://script.google.com/macros/s/AKfycbzewrtpWlYS-WkxlTez6xWp7ww7gnfSU0NAK9Hhxwh-ngl-h1KDex1T_U-n0mIL9knV/exec';
 
 const $ = id => document.getElementById(id);
@@ -202,11 +202,57 @@ async function apiPost(payload, timeoutMs) {
     : { code: 'network', message: '通信エラーが発生しました（CORSまたはネットワーク遮断の可能性があります）。' };
 }
 
-function base64ToBlobUrl(b64, mime) {
+function readU16(bytes, off) { return bytes[off] | (bytes[off + 1] << 8); }
+function readU32(bytes, off) { return (bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) >>> 0; }
+function ascii(bytes, off, len) {
+  let s = '';
+  for (let i = 0; i < len; i++) s += String.fromCharCode(bytes[off + i]);
+  return s;
+}
+
+// リピーティングWAV末尾に追加された無音ポーズの開始位置（発話終了秒数）を検出
+function detectSpeechEndSec(bytes) {
+  if (bytes.length < 44 || ascii(bytes, 0, 4) !== 'RIFF' || ascii(bytes, 8, 4) !== 'WAVE') return 0;
+  let pos = 12, rate = 24000, ch = 1, bits = 16, dataStart = -1, dataSize = 0;
+  while (pos + 8 <= bytes.length) {
+    const id = ascii(bytes, pos, 4);
+    const sz = readU32(bytes, pos + 4);
+    const body = pos + 8;
+    if (id === 'fmt ' && body + 16 <= bytes.length) {
+      ch = readU16(bytes, body + 2);
+      rate = readU32(bytes, body + 4);
+      bits = readU16(bytes, body + 14);
+    } else if (id === 'data') {
+      dataStart = body;
+      dataSize = Math.min(sz, bytes.length - body);
+      break;
+    }
+    pos = body + sz + (sz % 2);
+  }
+  if (dataStart < 0 || bits !== 16 || ch !== 1 || rate <= 0) return 0;
+  const totalSamples = Math.floor(dataSize / 2);
+  if (totalSamples <= 0) return 0;
+  let last = totalSamples - 1;
+  while (last >= 0) {
+    const off = dataStart + last * 2;
+    let val = bytes[off] | (bytes[off + 1] << 8);
+    if (val >= 32768) val -= 65536;
+    if (Math.abs(val) > 120) break;
+    last--;
+  }
+  if (last < 0) return 0;
+  const totalSec = totalSamples / rate;
+  const endSec = (last + 1) / rate;
+  return (totalSec - endSec >= 1.5) ? endSec : 0;
+}
+
+function decodeAudio(b64, mime, checkTrim) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([bytes], { type: mime || 'audio/wav' }));
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime || 'audio/wav' }));
+  const speechEndSec = checkTrim ? detectSpeechEndSec(bytes) : 0;
+  return { url, speechEndSec };
 }
 
 function clearAudioCache(key) {
@@ -217,14 +263,15 @@ function clearAudioCache(key) {
   }
 }
 
-function fetchAudioUrl(lessonId, kind) {
+function fetchAudioData(lessonId, kind) {
   const key = lessonId + ':' + kind;
   if (!cache.has(key)) {
+    const isRepeat = (kind === 'repeat1' || kind === 'repeat2');
     const p = apiPost({ lesson: lessonId, kind: kind, token: currentToken }, 30000)
       .then(data => {
-        const url = base64ToBlobUrl(data.base64, data.mimeType || 'audio/wav');
-        blobUrls.set(key, url);
-        return url;
+        const res = decodeAudio(data.base64, data.mimeType || 'audio/wav', isRepeat);
+        blobUrls.set(key, res.url);
+        return res;
       })
       .catch(err => {
         cache.delete(key);
@@ -235,7 +282,7 @@ function fetchAudioUrl(lessonId, kind) {
   return cache.get(key);
 }
 
-// iPhone Safari対応の共通音声コントローラ（loadedmetadata待ち廃止・独自ループ・2回目再生＆失敗復旧）
+// iPhone Safari対応の共通音声コントローラ
 function createAudioController(opts) {
   const el = opts.el;
   const playBtn = opts.playBtn;
@@ -246,6 +293,8 @@ function createAudioController(opts) {
   let loaded = false;
   let loadPromise = null;
   let loopOn = false;
+  let speechEndSec = 0;
+  let showingPauseHint = false;
 
   const ctrl = { el, load: ensureLoaded };
   controllers.push(ctrl);
@@ -278,9 +327,10 @@ function createAudioController(opts) {
     setStatus(opts.loadingText || '音声を読み込み中…', false);
     const t0 = performance.now();
 
-    loadPromise = fetchAudioUrl(opts.lessonId, opts.kind)
-      .then(url => {
-        el.src = url;
+    loadPromise = fetchAudioData(opts.lessonId, opts.kind)
+      .then(res => {
+        el.src = res.url;
+        speechEndSec = res.speechEndSec || 0;
         loaded = true;
         loadPromise = null;
         playBtn.disabled = false;
@@ -306,6 +356,7 @@ function createAudioController(opts) {
     el.removeAttribute('src');
     loaded = false;
     loadPromise = null;
+    speechEndSec = 0;
     clearAudioCache(key);
     ensureLoaded().then(ok => {
       if (ok) setStatus('再読み込みしました。「再生」を押してください。', false);
@@ -314,7 +365,11 @@ function createAudioController(opts) {
 
   function safePlay(isLoopRestart) {
     stopOthers(el);
-    if (isLoopRestart || el.ended || (Number.isFinite(el.duration) && el.duration > 0 && el.currentTime >= el.duration - 0.15)) {
+    showingPauseHint = false;
+    const stopPoint = (!loopOn && speechEndSec > 0)
+      ? (speechEndSec + 0.2)
+      : (Number.isFinite(el.duration) && el.duration > 0 ? el.duration - 0.15 : 0);
+    if (isLoopRestart || el.ended || (stopPoint > 0 && el.currentTime >= stopPoint)) {
       try { el.currentTime = 0; } catch (e) {}
     }
     const p = el.play();
@@ -346,10 +401,10 @@ function createAudioController(opts) {
     }
     if (!el.paused) {
       el.pause();
+      if (showingPauseHint) { showingPauseHint = false; setStatus('', false); }
       updatePlayUi();
       return;
     }
-    // 読込済みならユーザー操作内で同期的にplay()を呼ぶ
     safePlay(false);
   };
 
@@ -357,11 +412,40 @@ function createAudioController(opts) {
     loopOn = !loopOn;
     el.loop = false;
     updateLoopUi();
+    if (!loopOn && speechEndSec > 0 && !el.paused && el.currentTime >= speechEndSec + 0.35) {
+      el.pause();
+      try { el.currentTime = 0; } catch (e) {}
+      showingPauseHint = false;
+      setStatus('', false);
+      updatePlayUi();
+    }
   };
 
   el.onplay = () => { stopOthers(el); updatePlayUi(); };
-  el.onpause = () => { updatePlayUi(); };
+  el.onpause = () => {
+    if (showingPauseHint) { showingPauseHint = false; setStatus('', false); }
+    updatePlayUi();
+  };
+  el.ontimeupdate = () => {
+    if (opts.onProgress) opts.onProgress();
+    if (speechEndSec > 0 && !el.paused) {
+      if (!loopOn && el.currentTime >= speechEndSec + 0.35) {
+        // 通常再生時は発話終了直後に即停止して先頭へ戻す
+        el.pause();
+        try { el.currentTime = 0; } catch (e) {}
+        updatePlayUi();
+      } else if (loopOn && el.currentTime >= speechEndSec + 0.35 && !showingPauseHint) {
+        showingPauseHint = true;
+        setStatus('リピーティングの間…（終わると自動で2周目へ）', false);
+      } else if (loopOn && el.currentTime < speechEndSec && showingPauseHint) {
+        showingPauseHint = false;
+        setStatus('', false);
+      }
+    }
+  };
   el.onended = () => {
+    showingPauseHint = false;
+    setStatus('', false);
     if (loopOn) {
       safePlay(true);
     } else {
@@ -378,7 +462,6 @@ function createAudioController(opts) {
     }
   };
   if (opts.onProgress) {
-    el.ontimeupdate = opts.onProgress;
     el.onloadedmetadata = opts.onProgress;
   }
 
