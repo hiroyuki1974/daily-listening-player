@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+<title>朝のリスニング｜写真表示テスト</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f7;color:#162f42;font:15px/1.5 -apple-system,"Hiragino Sans",Meiryo,sans-serif}main{max-width:480px;margin:auto;padding:18px 14px 36px}h1{font-size:21px;margin:3px 0}p{margin:5px 0}small,a{color:#15675f;font-size:12px}article{margin-top:15px;background:white;border-radius:14px;padding:16px;box-shadow:0 1px 4px #1231}h2{font-size:18px;margin:3px 0 6px}.scene{margin:8px 0}.scene[hidden]{display:none}.scene img{display:block;width:100%;height:auto;border-radius:9px;margin:4px 0}.scene summary{font-weight:600;color:#155e57;padding:8px 0;cursor:pointer}.q{border-top:1px solid #dce5e8;padding-top:11px;margin-top:9px;font-weight:600}.info{font-size:13px;color:#476275}#status{margin-top:14px;background:#dfeeea;color:#145950;padding:10px;border-radius:8px}
+</style></head><body><main><small>LISTENING　/　PHOTO TEST</small><h1>朝のリスニング</h1><p class="info">架空の表示例です。音声・採点はありません。写真の見出しを押すと折りたためます。</p>
+<div id="status" role="status">写真を確認中…</div><div id="lessons"></div>
+<script>
+function appendMorningPhoto(host,d){
+  try{
+    const p=d.meta?.photo;
+    if(!/^dl_\d{8}_am[12]$/.test(d.material_id)||!p||!Number.isSafeInteger(p.pageid)||p.pageid<=0)return;
+    if(typeof p.thumburl!=='string'||!/^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/thumb\/[a-f0-9]\/[a-f0-9]{2}\/[^/?#\\\s]+\/(?:800|960|1000)px-[^/?#\\\s]+$/i.test(p.thumburl))return;
+    const u=new URL(p.thumburl);
+    if(u.origin!=='https://upload.wikimedia.org'||!u.pathname.startsWith('/wikipedia/commons/thumb/'))return;
+    const box=document.createElement('details'),summary=document.createElement('summary'),img=new Image(),link=document.createElement('a');
+    box.hidden=true;box.open=true;box.className='scene';
+    summary.textContent='場面の写真';
+    img.alt='場面の参考写真';img.referrerPolicy='no-referrer';
+    link.textContent='Wikimedia Commons · CC0 ↗';
+    link.href='https://commons.wikimedia.org/?curid='+p.pageid;
+    link.target='_blank';link.rel='noopener noreferrer';
+    img.onerror=()=>box.remove();
+    img.onload=()=>{if(img.naturalWidth>0)box.hidden=false;else box.remove()};
+    box.append(summary,img,link);host.append(box);img.src=u.href;
+  }catch(_){}
+}
+const photos=[{"pageid":152025772,"thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/b/b6/ICT_UNN_conference_room_equipment.jpg/960px-ICT_UNN_conference_room_equipment.jpg"},{"pageid":17445617,"thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/5/51/Front_of_server_racks_at_NERSC.jpg/960px-Front_of_server_racks_at_NERSC.jpg"},{"pageid":70219902,"thumburl":"https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/Downtown_Tulsa_Skyline.jpg/960px-Downtown_Tulsa_Skyline.jpg"}];
+const fixtures=[
+ ['会議の準備','Two colleagues are preparing for a meeting.','What do they need to prepare?',photos[0]],
+ ['新しいサーバー','A team is planning a system upgrade.','When will the upgrade begin?',photos[1]],
+ ['街の変化','Two residents discuss a development plan.','What concerns the residents?',photos[2]],
+ ['留守番電話','A colleague has left a message.','When should you call back?',null],
+ ['読み込み失敗の例','A team is reviewing its weekly schedule.','Which day works for the team?',{pageid:1,thumburl:'https://upload.wikimedia.org/wikipedia/commons/thumb/0/00/Listening-Test-Missing.jpg/960px-Listening-Test-Missing.jpg'}]
+];
+fixtures.forEach(([title,intro,question,photo],i)=>{
+ const host=document.createElement('article');
+ document.getElementById('lessons').append(host);
+ function add(tag,value,cls){const n=document.createElement(tag);n.textContent=value;n.className=cls||'';host.append(n)}
+ add('small','0'+(i+1)+'　／　'+(i<3?'写真あり':'写真なし'));
+ add('h2',title);add('p',intro,'info');
+ appendMorningPhoto(host,{material_id:'dl_20000101_am'+(1+i%2),meta:photo?{photo}:{}});
+ add('p','Q. '+question,'q');
+});
+function report(){
+ const cards=[...document.querySelectorAll('article')];
+ const n=cards.slice(0,3).filter(c=>c.querySelector('details:not([hidden]) img')?.naturalWidth>0).length;
+ const ok=cards.slice(3).every(c=>!c.querySelector('details')&&c.querySelector('.q'));
+ document.getElementById('status').textContent='写真 '+n+' / 3 枚表示　｜　写真なし 2 例 '+(ok?'正常':'確認中');
+}
+window.addEventListener('load',report);setTimeout(report,6000);
+</script></main></html>
